@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+build/
+dist/
+*.spec
+ayarlar.json
+takip_listesi.txt
+havalimanlari.csv
+chartlar/
