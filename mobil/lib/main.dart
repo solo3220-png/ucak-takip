@@ -82,7 +82,7 @@ const msfsRenk = Color(0xFF3B8EEA);
 const yesil = Color(0xFF43A047);
 const baslikStil = TextStyle(fontSize: 10, color: soluk, fontWeight: FontWeight.bold, letterSpacing: 1);
 const tarayici = {'User-Agent': 'Mozilla/5.0'};
-const surum = 'v1.6';
+const surum = 'v1.7';
 // Güncellemelerin yayınlandığı GitHub deposu: 'kullanıcıadı/depoadı'
 const githubDepo = 'solo3220-png/ucak-takip';
 

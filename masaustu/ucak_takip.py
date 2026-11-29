@@ -27,7 +27,7 @@ except Exception:
     SIMCONNECT_VAR = False
 
 # ================== SÜRÜM / GÜNCELLEME ==================
-SURUM = "v1.6"
+SURUM = "v1.7"
 # Güncellemelerin yayınlandığı GitHub deposu: "kullanıcıadı/depoadı"
 GITHUB_DEPO = "solo3220-png/ucak-takip"
 
