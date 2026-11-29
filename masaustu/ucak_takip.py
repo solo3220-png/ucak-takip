@@ -326,6 +326,12 @@ CEVIRI = {   # Türkçe metin: diğer dillerdeki karşılığı
     "Güncellemeyi yükle": {"en": "Install update", "de": "Update installieren", "ru": "Установить обновление"},
     "Uygulama her açılışta yeni sürüm var mı diye kendisi bakar.": {"en": "The app checks for a new version every time it opens.", "de": "Die App sucht bei jedem Start nach einer neuen Version.", "ru": "Приложение проверяет новую версию при каждом запуске."},
     "Harita": {"en": "Map", "de": "Karte", "ru": "Карта"},
+    "Güncellemek için tıkla.": {"en": "Click to update.", "de": "Zum Aktualisieren klicken.", "ru": "Нажмите, чтобы обновить."},
+    "Güncellemek için dokun.": {"en": "Tap to update.", "de": "Zum Aktualisieren tippen.", "ru": "Нажмите, чтобы обновить."},
+    "Güncelle": {"en": "Update", "de": "Aktualisieren", "ru": "Обновить"},
+    "Kapalıyken de bildir": {"en": "Notify when closed too", "de": "Auch geschlossen melden", "ru": "Уведомлять и в закрытом виде"},
+    "Program kapalıyken de yeni sürümü Windows bildirimiyle haber verir.": {"en": "Shows a Windows notification about new versions even when the program is closed.", "de": "Meldet neue Versionen per Windows-Benachrichtigung, auch wenn das Programm geschlossen ist.", "ru": "Сообщает о новой версии уведомлением Windows, даже когда программа закрыта."},
+    "Uygulama kapalıyken de güncellemeleri bildir": {"en": "Notify about updates even when the app is closed", "de": "Auch bei geschlossener App über Updates informieren", "ru": "Сообщать об обновлениях, даже когда приложение закрыто"},
 }
 
 
@@ -943,6 +949,99 @@ def _temiz_ortam():
     return ortam
 
 
+# ---------- Program kapalıyken güncelleme bildirimi (Windows) ----------
+BILDIRIM_KIMLIGI = "ArifEser.UcakTakip"
+PROTOKOL = "arifeser-ucaktakip"
+GOREV_ADI = "ArifEserUcakTakip Guncelleme"
+
+
+def _gizli_calistir(komut):
+    return subprocess.run(komut, capture_output=True, text=True, timeout=60,
+                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+
+def bildirim_kaydi_yap():
+    """Windows bildirimlerinde programın adı/simgesi görünsün, bildirime tıklayınca program açılsın."""
+    import winreg
+    exe = sys.executable
+    ikon = os.path.join(KLASOR, "bildirim_ikon.png")
+    try:
+        if not os.path.exists(ikon):
+            Image.open(os.path.join(KAYNAK_KLASOR, "ikon.ico")).save(ikon)
+    except Exception:
+        ikon = ""
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, rf"Software\Classes\AppUserModelId\{BILDIRIM_KIMLIGI}") as k:
+        winreg.SetValueEx(k, "DisplayName", 0, winreg.REG_SZ, "Arif ESER " + t("Uçak Takip Sistemi"))
+        if ikon:
+            winreg.SetValueEx(k, "IconUri", 0, winreg.REG_SZ, ikon)
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, rf"Software\Classes\{PROTOKOL}") as k:
+        winreg.SetValueEx(k, "", 0, winreg.REG_SZ, "URL:Arif ESER Ucak Takip")
+        winreg.SetValueEx(k, "URL Protocol", 0, winreg.REG_SZ, "")
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, rf"Software\Classes\{PROTOKOL}\shell\open\command") as k:
+        winreg.SetValueEx(k, "", 0, winreg.REG_SZ, f'"{exe}" "%1"')
+
+
+def windows_bildirimi(baslik, metin, dugme):
+    """PowerShell ile Windows bildirimi gösterir (Windows 10/11)."""
+    from xml.sax.saxutils import escape
+    xml = (f'<toast launch="{PROTOKOL}:guncelle" activationType="protocol"><visual><binding template="ToastGeneric">'
+           f'<text>{escape(baslik)}</text><text>{escape(metin)}</text></binding></visual>'
+           f'<actions><action content="{escape(dugme)}" arguments="{PROTOKOL}:guncelle" activationType="protocol"/>'
+           f'</actions></toast>')
+    betik = (
+        "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null\r\n"
+        "[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null\r\n"
+        "$x = New-Object Windows.Data.Xml.Dom.XmlDocument\r\n"
+        f"$x.LoadXml('{xml.replace(chr(39), chr(39) * 2)}')\r\n"
+        "$b = New-Object Windows.UI.Notifications.ToastNotification $x\r\n"
+        f"[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{BILDIRIM_KIMLIGI}').Show($b)\r\n"
+    )
+    yol = os.path.join(KLASOR, "bildirim.ps1")
+    with open(yol, "w", encoding="utf-8-sig") as f:
+        f.write(betik)
+    _gizli_calistir(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", yol])
+
+
+def arka_plan_gorevini_ayarla(acik):
+    """Zamanlanmış görev: program kapalıyken 3 saatte bir güncelleme var mı diye bakar."""
+    if not getattr(sys, "frozen", False) or os.name != "nt":
+        return
+    try:
+        if acik:
+            bildirim_kaydi_yap()
+            _gizli_calistir(["schtasks", "/Create", "/F", "/TN", GOREV_ADI, "/SC", "HOURLY", "/MO", "3",
+                             "/TR", f'"{sys.executable}" --guncelleme-kontrol'])
+        else:
+            _gizli_calistir(["schtasks", "/Delete", "/F", "/TN", GOREV_ADI])
+    except Exception:
+        pass
+
+
+def arka_plan_guncelleme_kontrol():
+    """'--guncelleme-kontrol' ile açılınca: pencere açmadan kontrol eder, yeni sürüm varsa bildirim gösterir."""
+    if not GITHUB_DEPO or ayarlar.get("arka_plan_bildirim", True) is False:
+        return
+    try:
+        c = requests.get(f"https://api.github.com/repos/{GITHUB_DEPO}/releases/latest",
+                         headers={"Accept": "application/vnd.github+json", **UA}, timeout=20)
+        if c.status_code != 200:
+            return
+        yeni = c.json().get("tag_name") or ""
+        if surum_sayilari(yeni) <= surum_sayilari(SURUM) or ayarlar.get("bildirilen_surum") == yeni:
+            return
+        windows_bildirimi(t("Yeni güncelleme var!"), f"{SURUM} → {yeni}  ·  {t('Güncellemek için tıkla.')}",
+                          t("Güncelle"))
+        ayar_kaydet(bildirilen_surum=yeni)
+    except Exception:
+        pass
+
+
+def arka_plan_ayari_degisti():
+    acik = bool(arka_plan_degisken.get())
+    ayar_kaydet(arka_plan_bildirim=acik)
+    threading.Thread(target=arka_plan_gorevini_ayarla, args=(acik,), daemon=True).start()
+
+
 def guncelleme_penceresini_ac():
     global guncelleme_penceresi
     b = guncelleme_bilgi
@@ -953,6 +1052,7 @@ def guncelleme_penceresini_ac():
         return
     p = yeni_pencere(t("Güncelleme var"), "480x470")
     guncelleme_penceresi = p
+    ayar_kaydet(bildirilen_surum=b["surum"])
     p.attributes("-topmost", True)
     ctk.CTkLabel(p, text="⬆", font=F(36, True), text_color=VURGU).pack(pady=(16, 0))
     ctk.CTkLabel(p, text=t("Yeni güncelleme var!"), font=F(20, True), text_color=YAZI).pack()
@@ -2204,6 +2304,10 @@ def harita_modu_degisti(deger):
 
 
 # ================== PENCERE ==================
+if "--guncelleme-kontrol" in sys.argv:      # zamanlanmış görev: pencere açmadan kontrol et ve çık
+    arka_plan_guncelleme_kontrol()
+    sys.exit(0)
+
 pencere = ctk.CTk()
 pencere.title(f"Arif ESER {t('Uçak Takip Sistemi')}  ·  {SURUM}")
 pencere.geometry("1500x920")
@@ -2446,6 +2550,11 @@ ctk.CTkButton(gk, text=t("🔄  Güncellemeyi kontrol et"), height=34, fg_color=
 guncelle_dugme_ayar = ctk.CTkButton(gk, text=t("⬇  Güncellemeyi yükle"), height=34, fg_color="#2e7d32",
                                     hover_color="#388e3c", font=F(12, True),
                                     command=lambda: guncelleme_penceresini_ac())
+arka_plan_degisken = tk.BooleanVar(value=ayarlar.get("arka_plan_bildirim", True) is not False)
+ctk.CTkSwitch(gk, text=t("Kapalıyken de bildir"), variable=arka_plan_degisken,
+              progress_color=VURGU_KOYU, font=F(12), command=arka_plan_ayari_degisti).pack(anchor="w", padx=14)
+ctk.CTkLabel(gk, text=t("Program kapalıyken de yeni sürümü Windows bildirimiyle haber verir."), font=F(10),
+             text_color=SOLUK, wraplength=250, justify="left").pack(anchor="w", padx=14, pady=(0, 6))
 ctk.CTkLabel(gk, text=t("Program her açılışta yeni sürüm var mı diye kendisi bakar."),
              font=F(10), text_color=SOLUK, wraplength=250, justify="left").pack(anchor="w", padx=14, pady=(0, 10))
 
@@ -2490,6 +2599,9 @@ threading.Thread(target=yayin_sunucusu, daemon=True).start()
 threading.Thread(target=kesif_yayini, daemon=True).start()
 
 pencere.after(4000, lambda: threading.Thread(target=guncelleme_denetle, daemon=True).start())
+pencere.after(6000, lambda: threading.Thread(target=arka_plan_gorevini_ayarla,
+                                             args=(ayarlar.get("arka_plan_bildirim", True) is not False,),
+                                             daemon=True).start())
 
 dongu()
 kuyrugu_kontrol_et()

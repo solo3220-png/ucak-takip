@@ -9,11 +9,67 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
 import 'package:open_filex/open_filex.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart' as fln;
+import 'package:workmanager/workmanager.dart' as wm; // 'Constraints' adı Flutter'la çakışmasın
 import 'package:path_provider/path_provider.dart';
 import 'package:pdfrx/pdfrx.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-void main() => runApp(const UcakTakipApp());
+void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  wm.Workmanager().initialize(arkaPlanGorevi);
+  runApp(const UcakTakipApp());
+}
+
+// ================== KAPALIYKEN GÜNCELLEME BİLDİRİMİ ==================
+const guncellemeGorevi = 'guncelleme-kontrol';
+final bildirimler = fln.FlutterLocalNotificationsPlugin();
+
+// Android bu fonksiyonu uygulama kapalıyken birkaç saatte bir çalıştırır
+@pragma('vm:entry-point')
+void arkaPlanGorevi() {
+  wm.Workmanager().executeTask((gorev, veri) async {
+    try {
+      await arkaPlanGuncellemeKontrol();
+    } catch (_) {}
+    return true;
+  });
+}
+
+Future<void> bildirimHazirla() async {
+  await bildirimler.initialize(
+    settings: const fln.InitializationSettings(android: fln.AndroidInitializationSettings('@mipmap/ic_launcher')),
+  );
+}
+
+Future<void> arkaPlanGuncellemeKontrol() async {
+  final p = await SharedPreferences.getInstance();
+  if (p.getBool('arka_plan_bildirim') == false || githubDepo.isEmpty) return;
+  final d = p.getString('dil');
+  if (d != null && diller.containsKey(d)) dil = d;
+  final r = await http.get(Uri.parse('https://api.github.com/repos/$githubDepo/releases/latest'),
+      headers: {...tarayici, 'Accept': 'application/vnd.github+json'}).timeout(const Duration(seconds: 20));
+  if (r.statusCode != 200) return;
+  final j = jsonDecode(r.body);
+  final yeni = (j is Map ? (j['tag_name'] ?? '') : '').toString();
+  if (!dahaYeni(yeni, surum) || p.getString('bildirilen_surum') == yeni) return;
+  await bildirimHazirla();
+  await bildirimler.show(
+    id: 1,
+    title: t('Yeni güncelleme var!'),
+    body: '$surum → $yeni  ·  ${t('Güncellemek için dokun.')}',
+    notificationDetails: const fln.NotificationDetails(
+      android: fln.AndroidNotificationDetails(
+        'guncelleme',
+        'Updates',
+        channelDescription: 'New version notifications',
+        importance: fln.Importance.high,
+        priority: fln.Priority.high,
+      ),
+    ),
+  );
+  await p.setString('bildirilen_surum', yeni);
+}
 
 // ================== TEMA ==================
 const vurgu = Color(0xFFF2B632);
@@ -428,6 +484,7 @@ class _AnaEkranState extends State<AnaEkran> {
   bool filtreYerGizle = false;
 
   // Güncelleme
+  bool arkaPlanBildirim = true;
   Map<String, dynamic>? guncelleme;
   String guncellemeDurum = '';
   bool guncellemeDialogAcik = false;
@@ -929,6 +986,35 @@ class _AnaEkranState extends State<AnaEkran> {
       filtreYerGizle = p.getBool('filtre_yer') ?? false;
     });
     filtreCtrl.text = filtreHavayollari.join(', ');
+    setState(() => arkaPlanBildirim = p.getBool('arka_plan_bildirim') ?? true);
+    arkaPlanAyarla(arkaPlanBildirim);
+  }
+
+  Future<void> arkaPlanAyarla(bool acik) async {
+    try {
+      if (acik) {
+        await bildirimHazirla();
+        await bildirimler
+            .resolvePlatformSpecificImplementation<fln.AndroidFlutterLocalNotificationsPlugin>()
+            ?.requestNotificationsPermission();
+        await wm.Workmanager().registerPeriodicTask(
+          guncellemeGorevi,
+          guncellemeGorevi,
+          frequency: const Duration(hours: 3),
+          constraints: wm.Constraints(networkType: wm.NetworkType.connected),
+          existingWorkPolicy: wm.ExistingPeriodicWorkPolicy.keep,
+        );
+      } else {
+        await wm.Workmanager().cancelByUniqueName(guncellemeGorevi);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> arkaPlanDegisti(bool acik) async {
+    setState(() => arkaPlanBildirim = acik);
+    final p = await SharedPreferences.getInstance();
+    await p.setBool('arka_plan_bildirim', acik);
+    await arkaPlanAyarla(acik);
   }
 
   Future<void> filtreKaydet() async {
@@ -1125,6 +1211,7 @@ class _AnaEkranState extends State<AnaEkran> {
     final g = guncelleme;
     if (g == null || guncellemeDialogAcik || !mounted) return;
     guncellemeDialogAcik = true;
+    SharedPreferences.getInstance().then((p) => p.setString('bildirilen_surum', (g['surum'] ?? '').toString()));
     showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(builder: (ctx, yenile) {
@@ -2372,7 +2459,12 @@ class _AnaEkranState extends State<AnaEkran> {
                 ),
               ),
             ],
-            const SizedBox(height: 6),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(t('Uygulama kapalıyken de güncellemeleri bildir'), style: const TextStyle(fontSize: 14)),
+              value: arkaPlanBildirim,
+              onChanged: arkaPlanDegisti,
+            ),
             Text(t('Uygulama her açılışta yeni sürüm var mı diye kendisi bakar.'),
                 style: const TextStyle(color: soluk, fontSize: 12)),
           ]),
@@ -2655,4 +2747,10 @@ const Map<String, Map<String, String>> ceviri = {
   'Güncellemeyi yükle': {'en': 'Install update', 'de': 'Update installieren', 'ru': 'Установить обновление'},
   'Uygulama her açılışta yeni sürüm var mı diye kendisi bakar.': {'en': 'The app checks for a new version every time it opens.', 'de': 'Die App sucht bei jedem Start nach einer neuen Version.', 'ru': 'Приложение проверяет новую версию при каждом запуске.'},
   'Harita': {'en': 'Map', 'de': 'Karte', 'ru': 'Карта'},
+  'Güncellemek için tıkla.': {'en': 'Click to update.', 'de': 'Zum Aktualisieren klicken.', 'ru': 'Нажмите, чтобы обновить.'},
+  'Güncellemek için dokun.': {'en': 'Tap to update.', 'de': 'Zum Aktualisieren tippen.', 'ru': 'Нажмите, чтобы обновить.'},
+  'Güncelle': {'en': 'Update', 'de': 'Aktualisieren', 'ru': 'Обновить'},
+  'Kapalıyken de bildir': {'en': 'Notify when closed too', 'de': 'Auch geschlossen melden', 'ru': 'Уведомлять и в закрытом виде'},
+  'Program kapalıyken de yeni sürümü Windows bildirimiyle haber verir.': {'en': 'Shows a Windows notification about new versions even when the program is closed.', 'de': 'Meldet neue Versionen per Windows-Benachrichtigung, auch wenn das Programm geschlossen ist.', 'ru': 'Сообщает о новой версии уведомлением Windows, даже когда программа закрыта.'},
+  'Uygulama kapalıyken de güncellemeleri bildir': {'en': 'Notify about updates even when the app is closed', 'de': 'Auch bei geschlossener App über Updates informieren', 'ru': 'Сообщать об обновлениях, даже когда приложение закрыто'},
 };

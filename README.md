@@ -45,7 +45,7 @@ python -m PyInstaller --onefile --windowed --name "Arif ESER Ucak Takip Sistemi"
 
 **APK derleme / Build the APK:**
 ```
-flutter pub add flutter_map latlong2 http shared_preferences pdfrx path_provider open_filex
+flutter pub get
 flutter build apk --release
 ```
 
